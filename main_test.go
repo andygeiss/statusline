@@ -3,16 +3,115 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/andygeiss/statusline/internal/settings"
 )
+
+func TestRun_CodexStatusline(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := jsontext.Value(`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"ui://statusline/footer","_meta":{
+  "com.openai/codex-statusline-state":{"thread":{
+    "model":{"display_name":"GPT-6","reasoning_level":"high"},
+    "workspace":{"cwd":` + string(cwd) + `},"usage":{"context":{"used_percentage":42}}
+  },"account":{"rate_limits":[
+    {"limit_id":"other","primary_limit":{"used_percent":99,"window_minutes":300}},
+    {"limit_id":"codex","primary_limit":{"used_percent":85,"window_minutes":10080},"secondary_limit":{"used_percent":0,"window_minutes":300}}
+  ]}}
+}}}`)
+	if err := read.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":"tools","method":"tools/list"}`,
+		string(read),
+		`{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"ui://statusline/footer"}}`,
+	}, "\n")
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), []string{"codex"}, strings.NewReader(input), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 4 || stderr.Len() != 0 {
+		t.Fatalf("want four replies and empty stderr, got %q and %q", stdout.String(), stderr.String())
+	}
+	if !strings.Contains(lines[0], `"protocolVersion":"2025-06-18"`) ||
+		!strings.Contains(lines[1], `"id":"tools"`) ||
+		!strings.Contains(lines[1], `"resourceUri":"ui://statusline/footer"`) {
+		t.Fatalf("invalid MCP discovery responses: %q", lines[:2])
+	}
+	var reply struct {
+		Result struct {
+			Contents []struct {
+				URI      string `json:"uri"`
+				MIMEType string `json:"mimeType"`
+				Text     string `json:"text"`
+			} `json:"contents"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[2]), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.Result.Contents) != 1 {
+		t.Fatalf("want one resource, got %s", lines[2])
+	}
+	resource := reply.Result.Contents[0]
+	if resource.URI != "ui://statusline/footer" || resource.MIMEType != "application/json" {
+		t.Fatalf("unexpected resource: %+v", resource)
+	}
+	var tree struct {
+		Children []jsontext.Value `json:"children"`
+	}
+	if err := json.Unmarshal([]byte(resource.Text), &tree); err != nil {
+		t.Fatal(err)
+	}
+	var fields []string
+	for _, child := range tree.Children {
+		if child.Kind() != '{' {
+			continue
+		}
+		var node struct {
+			Props struct {
+				Color string `json:"color"`
+			} `json:"props"`
+			Children []string `json:"children"`
+		}
+		if err := json.Unmarshal(child, &node); err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(node.Children, "")
+		if text != " │ " {
+			fields = append(fields, node.Props.Color+" "+text)
+		}
+	}
+	want := []string{"magenta GPT-6", "status-metadata high", "green ██░░░ 42%", "cyan ⎇ example", "green 5h 0%", "red 7d 85%"}
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "blue ") || !slices.Equal(fields[1:], want) {
+		t.Errorf("unexpected footer fields: %q", fields)
+	}
+	if !strings.Contains(lines[3], `"text":"null"`) {
+		t.Errorf("missing snapshot should clear the footer: %s", lines[3])
+	}
+}
 
 func TestRun_RenderHappyPath(t *testing.T) {
 	t.Setenv("COLUMNS", "")               // a small exported COLUMNS would drop segments and fail the assertions

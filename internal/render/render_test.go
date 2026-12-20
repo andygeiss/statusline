@@ -189,7 +189,7 @@ func TestLine_ControlCharactersAreNeutralized(t *testing.T) {
 	if strings.Contains(got, "\n") {
 		t.Errorf("line %q contains a newline", got)
 	}
-	if strings.Contains(got, red) {
+	if strings.Contains(got, red.ansi) {
 		t.Errorf("line %q contains injected ANSI red", got)
 	}
 	if !strings.Contains(got, "RED name") {
@@ -226,7 +226,7 @@ func TestLine_ContextGaugeThresholds(t *testing.T) {
 	tests := []struct {
 		name  string
 		pct   float64
-		color string
+		color style
 		bar   string
 	}{
 		{"low usage is green", 10, green, "█░░░░ 10%"},
@@ -242,9 +242,9 @@ func TestLine_ContextGaugeThresholds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := contextSegment(tt.pct)
-			if !strings.Contains(got.out, tt.color+tt.bar) {
-				t.Errorf("contextSegment(%v) = %q, want color %q and bar %q", tt.pct, got.out, tt.color, tt.bar)
+			got := contextSegment(tt.pct).ansi()
+			if got != tt.color.ansi+tt.bar+reset {
+				t.Errorf("contextSegment(%v) = %q, want color %q and bar %q", tt.pct, got, tt.color.ansi, tt.bar)
 			}
 		})
 	}

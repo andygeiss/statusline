@@ -1,8 +1,9 @@
 # statusline
 
-A status line for [Claude Code](https://code.claude.com/docs/en/statusline.md):
-one static Go binary that turns the JSON Claude Code pipes to it into one
-colored line. Built for my own `~/.claude`; anyone with Go can use it.
+A colored terminal status line for Claude Code and Codex CLI. One static Go
+binary renders both.
+
+## Install for Claude Code
 
 ```sh
 GOBIN="$HOME/.claude" go install github.com/andygeiss/statusline@latest
@@ -18,7 +19,34 @@ Restart Claude Code (or open a new session) and the line appears:
 ~/workspace/statusline │ Fable │ high │ ██░░░ 42% │ ⎇ main │ 5h 24% 7d 41% │ +156 -23
 ```
 
-## What the line shows
+## Install for Codex CLI
+
+Build from this checkout with Go 1.27 or later and register the binary as a
+local MCP server.
+
+~~~sh
+mkdir -p "$HOME/.local/bin"
+GOBIN="$HOME/.local/bin" go install .
+codex mcp add statusline -- "$HOME/.local/bin/statusline" codex
+~~~
+
+Start a new Codex CLI session. In `/statusline`, open **Choose a status line
+provider** and select **Statusline**. This uses the custom provider support in
+Codex CLI 0.179.0. [Codex provider setup](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md).
+
+~~~
+~/workspace/statusline │ GPT-6 │ high │ ██░░░ 42% │ ⎇ main │ 5h 24% 7d 41%
+~~~
+
+Codex sends the current thread's model, reasoning level, working directory,
+context usage, and available rate limits. The provider reads the Git branch
+from the working directory. Codex clips the line with an ellipsis in a narrow
+terminal. Session diff counts, agent names, and output styles are Claude-only.
+
+To switch back, choose **Default status line** in `/statusline`, then run
+`codex mcp remove statusline` to remove the registration.
+
+## What Claude Code shows
 
 Left to right; a segment whose data is absent is skipped.
 
@@ -38,7 +66,7 @@ When the terminal is narrow (`COLUMNS`), the line drops its rightmost
 low-priority segments first; the context gauge drops last, and directory and
 model always survive.
 
-## How install works
+## How Claude Code install works
 
 `make install` builds a release-shaped binary (`CGO_ENABLED=0 -trimpath`)
 into `~/.claude/statusline`, then runs `statusline install`, which sets in

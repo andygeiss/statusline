@@ -1,5 +1,5 @@
-// Command statusline renders a status line for Claude Code and wires itself
-// into ~/.claude. Built against github.com/andygeiss/baseline
+// Command statusline renders a status line for Claude Code and Codex CLI.
+// Built against github.com/andygeiss/baseline
 // (project-types/cli-tool.md).
 package main
 
@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/andygeiss/statusline/internal/codex"
 	"github.com/andygeiss/statusline/internal/git"
 	"github.com/andygeiss/statusline/internal/render"
 	"github.com/andygeiss/statusline/internal/settings"
@@ -29,6 +30,7 @@ var errUsage = errors.New("usage error")
 const usage = `usage: statusline [command]
 
   (no command)  read Claude Code's status JSON from stdin, print the line
+  codex         serve the Codex CLI status line over stdio MCP
   install       point ~/.claude/settings.json at the installed binary
   uninstall     remove the statusLine entry install created
   version       print the version
@@ -41,6 +43,7 @@ install/uninstall flags:
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() { <-ctx.Done(); stop() }()
 	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	switch {
 	case err == nil:
@@ -59,6 +62,21 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runRender(ctx, stdin, stdout)
 	}
 	switch args[0] {
+	case "codex":
+		fs := flag.NewFlagSet("codex", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		fs.Usage = func() { fmt.Fprintln(stderr, "usage: statusline codex") }
+		if err := fs.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return errUsage
+		}
+		if fs.NArg() != 0 {
+			fs.Usage()
+			return errUsage
+		}
+		return codex.Serve(ctx, stdin, stdout, homeDir(), version())
 	case "install":
 		return runInstall(args[1:], stderr)
 	case "uninstall":

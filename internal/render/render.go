@@ -61,41 +61,68 @@ type Options struct {
 	Width  int    // terminal columns; <= 0 means unlimited
 }
 
-const (
-	reset   = "\x1b[0m"
-	dim     = "\x1b[2m"
-	bold    = "\x1b[1m"
-	red     = "\x1b[31m"
-	green   = "\x1b[32m"
-	yellow  = "\x1b[33m"
-	blue    = "\x1b[34m"
-	magenta = "\x1b[35m"
-	cyan    = "\x1b[36m"
+const reset = "\x1b[0m"
+
+type style struct {
+	ansi  string
+	color string
+	bold  bool
+}
+
+var (
+	red        = style{ansi: "\x1b[31m", color: "red"}
+	green      = style{ansi: "\x1b[32m", color: "green"}
+	yellow     = style{ansi: "\x1b[33m", color: "yellow"}
+	blue       = style{ansi: "\x1b[1m\x1b[34m", color: "blue", bold: true}
+	magenta    = style{ansi: "\x1b[35m", color: "magenta"}
+	dimMagenta = style{ansi: "\x1b[2m\x1b[35m", color: "status-metadata"}
+	cyan       = style{ansi: "\x1b[36m", color: "cyan"}
+	dim        = style{ansi: "\x1b[2m", color: "status-metadata"}
 )
 
-// segment is one already-colored piece of the line. width is the visible
-// terminal-column count — ANSI codes make len(out) useless for fitting.
+type span struct {
+	text  string
+	style style
+}
+
+const separator = " │ "
+
+// A segment stays together when the line drops fields to fit.
 type segment struct {
-	out      string
+	spans    []span
 	width    int
 	priority int // 0 is always kept; higher numbers drop first when narrow
 }
 
-// seg builds the common single-color segment. plain carries external input
+// seg builds the common single-color segment. text carries external input
 // (paths, model/branch/agent names): a control rune there would break the
 // one-line stdout contract or inject ANSI codes, so each becomes a space.
-func seg(plain, color string, priority int) segment {
-	plain = strings.Map(func(r rune) rune {
+func seg(text string, style style, priority int) segment {
+	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, plain)
+	}, text)
 	return segment{
-		out:      color + plain + reset,
-		width:    displayWidth(plain),
+		spans:    []span{{text, style}},
+		width:    displayWidth(text),
 		priority: priority,
 	}
+}
+
+func (s segment) ansi() string {
+	var out strings.Builder
+	for _, span := range s.spans {
+		if span.style.ansi == "" {
+			out.WriteString(span.text)
+			continue
+		}
+		out.WriteString(span.style.ansi)
+		out.WriteString(span.text)
+		out.WriteString(reset)
+	}
+	return out.String()
 }
 
 // displayWidth reports the terminal columns s occupies. Combining marks and
@@ -130,10 +157,19 @@ func isWide(r rune) bool {
 // when the line exceeds opts.Width, optional segments drop highest-priority
 // first until it fits.
 func Line(in Input, opts Options) string {
+	segs := segments(in, opts)
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		parts[i] = s.ansi()
+	}
+	return strings.Join(parts, dim.ansi+separator+reset)
+}
+
+func segments(in Input, opts Options) []segment {
 	var segs []segment
 
 	if dir := shortDir(in.Workspace.CurrentDir, opts.Home); dir != "" {
-		segs = append(segs, seg(dir, bold+blue, 0))
+		segs = append(segs, seg(dir, blue, 0))
 	}
 	if in.Model.DisplayName != "" {
 		segs = append(segs, seg(in.Model.DisplayName, magenta, 0))
@@ -142,7 +178,7 @@ func Line(in Input, opts Options) string {
 	// rather than standing on its own, and dim keeps "Fable │ high" from
 	// competing with the name it belongs to.
 	if in.Effort.Level != "" {
-		segs = append(segs, seg(in.Effort.Level, dim+magenta, 3))
+		segs = append(segs, seg(in.Effort.Level, dimMagenta, 3))
 	}
 	if p := in.ContextWindow.UsedPercentage; p != nil {
 		segs = append(segs, contextSegment(*p))
@@ -163,13 +199,7 @@ func Line(in Input, opts Options) string {
 		segs = append(segs, seg(s, dim, 5))
 	}
 
-	segs = fit(segs, opts.Width)
-
-	parts := make([]string, len(segs))
-	for i, s := range segs {
-		parts[i] = s.out
-	}
-	return strings.Join(parts, dim+" │ "+reset)
+	return fit(segs, opts.Width)
 }
 
 // shortDir abbreviates home to ~ and long paths to …/parent/base, keeping
@@ -218,7 +248,7 @@ func contextSegment(pct float64) segment {
 // rateSegment shows the subscription windows, each colored by its own usage.
 // Absent windows are skipped; both absent means no segment (API-key users).
 func rateSegment(fiveHour, sevenDay *RateWindow) *segment {
-	var out, plain []string
+	s := segment{priority: 3}
 	add := func(label string, w *RateWindow) {
 		if w == nil {
 			return
@@ -226,19 +256,19 @@ func rateSegment(fiveHour, sevenDay *RateWindow) *segment {
 		// Round once and derive text and color from it, like contextSegment.
 		shown := math.Round(w.UsedPercentage)
 		text := fmt.Sprintf("%s %.0f%%", label, shown)
-		out = append(out, thresholdColor(shown)+text+reset)
-		plain = append(plain, text)
+		if len(s.spans) > 0 {
+			s.spans = append(s.spans, span{text: " "})
+			s.width++
+		}
+		s.spans = append(s.spans, span{text, thresholdColor(shown)})
+		s.width += displayWidth(text)
 	}
 	add("5h", fiveHour)
 	add("7d", sevenDay)
-	if len(out) == 0 {
+	if len(s.spans) == 0 {
 		return nil
 	}
-	return &segment{
-		out:      strings.Join(out, " "),
-		width:    displayWidth(strings.Join(plain, " ")),
-		priority: 3,
-	}
+	return &s
 }
 
 // linesSegment shows the session's diff footprint, additions green and
@@ -247,15 +277,15 @@ func linesSegment(added, removed int) *segment {
 	if added == 0 && removed == 0 {
 		return nil
 	}
-	plain := fmt.Sprintf("+%d -%d", added, removed)
+	additions, deletions := fmt.Sprintf("+%d", added), fmt.Sprintf("-%d", removed)
 	return &segment{
-		out:      fmt.Sprintf("%s+%d%s %s-%d%s", green, added, reset, red, removed, reset),
-		width:    displayWidth(plain),
+		spans:    []span{{additions, green}, {text: " "}, {deletions, red}},
+		width:    len(additions) + 1 + len(deletions),
 		priority: 4,
 	}
 }
 
-func thresholdColor(pct float64) string {
+func thresholdColor(pct float64) style {
 	switch {
 	case pct >= 85:
 		return red
