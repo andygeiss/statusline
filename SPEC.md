@@ -19,3 +19,6 @@ the current thread's MCP snapshot and reads the Git branch locally.
 
 **Done means** — `checklists/cli-tool.md` walked, and `make ci` green on the
 commit being pushed. Codex CLI can discover and read the statusline resource.
+Installing into an existing settings file preserves unrelated entries,
+including large integers. Uninstalling leaves a status line registered
+by another tool alone.
