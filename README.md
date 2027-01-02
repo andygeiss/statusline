@@ -109,7 +109,7 @@ make ci       # the same gates, against the commit — before every push
 make test     # the inner loop
 ```
 
-Built against the [engineering baseline](https://github.com/andygeiss/baseline)
+Built against the [engineering baseline](https://github.com/engineering-baseline/dev)
 (`project-types/cli-tool.md`).
 
 ## Baseline deviations
@@ -148,4 +148,4 @@ Both keep the race detector, shuffling and the other build checks.
 Use `make ci-full` for production. A new checkout, changed build settings,
 sensitive paths and unmapped changes also run the full suite. Keep
 [the selector](scripts/testscope.go) in sync with the
-[engineering baseline](https://github.com/andygeiss/baseline/blob/v6.1.0/operations/ci.md#selecting-tests).
+[engineering baseline](https://github.com/engineering-baseline/dev/blob/v6.1.0/operations/ci.md#selecting-tests).

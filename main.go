@@ -1,5 +1,5 @@
 // Command statusline renders a status line for Claude Code and Codex CLI.
-// Built against github.com/andygeiss/baseline
+// Built against github.com/engineering-baseline/dev
 // (project-types/cli-tool.md).
 package main
 
